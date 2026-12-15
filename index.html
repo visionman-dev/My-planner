@@ -702,11 +702,20 @@ async function bioRegister(){
     put({...cfg(),cred:b64(cred.rawId)});toast('지문·Face ID가 등록됐어요');return true;
   }catch(e){toast('등록이 취소됐어요');return false}
 }
-async function bioUnlock(){
-  const c=cfg();if(!c||!c.cred)return;
-  try{await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:unb64(c.cred)}],userVerification:'required',timeout:60000}});unlock()}
-  catch(e){lockMsg('인식하지 못했어요. PIN을 입력하세요',true)}
+let bioBusy=false,bioAuto=false,bioAC=null;
+async function bioUnlock(auto){
+  const c=cfg();if(!c||!c.cred||bioBusy||!locked)return;
+  bioBusy=true;bioAC=window.AbortController?new AbortController():null;
+  try{await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:'public-key',id:unb64(c.cred)}],userVerification:'required',timeout:60000},...(bioAC?{signal:bioAC.signal}:{})});if(locked&&L.stage==='enter')unlock()}
+  catch(e){if(locked&&!(e&&e.name==='AbortError'))lockMsg(auto?'지문 인식이 취소됐어요. PIN을 입력하거나 지문 버튼을 누르세요':'인식하지 못했어요. PIN을 입력하세요',!auto)}
+  finally{bioBusy=false;bioAC=null}
 }
+function autoBio(){
+  if(bioAuto||!locked||L.stage!=='enter'||!bioCapable()||document.visibilityState!=='visible')return;
+  const c=cfg();if(!c||!c.cred||Date.now()<L.until)return;
+  bioAuto=true;setTimeout(()=>{if(locked&&L.stage==='enter')bioUnlock(true)},250);
+}
+window.addEventListener('focus',autoBio);
 function lockMsg(t,err){const m=$('#lkMsg');m.textContent=t;m.className='lmsg'+(err?' err':'')}
 function drawLock(){
   const c=cfg();
@@ -740,14 +749,14 @@ async function key(k){
   if(await hash(pin,c.salt)===c.pinHash){L.fails=0;if(L.stage==='verify'){L.stage='setup1';drawLock();return}unlock()}
   else{L.fails++;shake();if(L.fails>=5){L.until=Date.now()+30000;L.fails=0;lockMsg('5번 틀렸어요. 30초 뒤에 다시 시도하세요',true)}else lockMsg(`PIN이 맞지 않아요 (${L.fails}/5)`,true);drawLock()}
 }
-function showLock(stage){flushDiary();flushMeet();flushHealth();locked=true;L.stage=stage;L.buf='';$('#main').innerHTML='';$('#app').hidden=true;closeSheet();$('#lock').hidden=false;$('#lkBody').hidden=false;$('#lkMsg').classList.remove('err');drawLock()}
-function unlock(){locked=false;$('#lock').hidden=true;$('#app').hidden=false;lastAct=Date.now();render()}
+function showLock(stage){flushDiary();flushMeet();flushHealth();locked=true;L.stage=stage;L.buf='';$('#main').innerHTML='';$('#app').hidden=true;closeSheet();$('#lock').hidden=false;$('#lkBody').hidden=false;$('#lkMsg').classList.remove('err');drawLock();bioAuto=false;autoBio()}
+function unlock(){if(bioAC){try{bioAC.abort()}catch(x){}}locked=false;$('#lock').hidden=true;$('#app').hidden=false;lastAct=Date.now();render()}
 $('#keys').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b)key(b.dataset.k)});
 document.addEventListener('keydown',e=>{if(locked&&!$('#lkBody').hidden){if(/^\d$/.test(e.key))key(e.key);else if(e.key==='Backspace')key('back')}});
 let lastAct=Date.now(),hiddenAt=0;
 ['pointerdown','keydown'].forEach(t=>document.addEventListener(t,()=>lastAct=Date.now(),{passive:true}));
 setInterval(()=>{const c=cfg();if(!locked&&c&&c.autoLock>0&&Date.now()-lastAct>c.autoLock*60000)showLock('enter')},15000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();flushDiary();flushMeet();flushHealth()}else if(!locked&&hiddenAt&&Date.now()-hiddenAt>30000)showLock('enter')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();flushDiary();flushMeet();flushHealth()}else if(!locked&&hiddenAt&&Date.now()-hiddenAt>30000)showLock('enter');else if(locked)autoBio()});
 
 /* ===== 일정: 반복·여러 날 ===== */
 function evNorm(e){return{...e,cat:e.cat||'개인',allDay:e.allDay??(!e.time&&!e.start),start:e.start||e.time||'',endDate:e.endDate&&e.endDate>=e.date?e.endDate:e.date}}
